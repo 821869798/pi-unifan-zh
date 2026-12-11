@@ -5,6 +5,7 @@ export interface SessionInfoLike {
   modified: Date;
   created?: Date;
   firstMessage: string;
+  allMessagesText?: string;
   path: string;
   messageCount?: number;
 }
@@ -88,7 +89,21 @@ export function formatRelativeTime(date: Date): string {
 export function buildSessionLabel(session: SessionInfoLike): string {
   const trimmedName = session.name?.trim();
   if (trimmedName) return trimmedName;
+  const summary = (session.firstMessage ?? "").replace(/\s+/g, " ").trim();
+  if (summary) return summary;
   return session.id.length > 8 ? session.id.slice(0, 8) : session.id;
+}
+
+/**
+ * 将工作区绝对路径格式化为精简的末尾两级目录（兼容 Windows 与 POSIX 路径）
+ */
+export function formatShortDirectory(cwd: string): string {
+  const normalized = (cwd ?? "").trim().replace(/[\\/]+$/, "");
+  if (!normalized) return ".";
+  const parts = normalized.split(/[\\/]+/).filter(Boolean);
+  if (parts.length === 0) return normalized;
+  if (parts.length === 1) return parts[0]!;
+  return `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
 }
 
 const normalizeSnippet = (text: string, maxLength: number): string => {
@@ -108,29 +123,131 @@ export function buildSessionDescription(session: SessionInfoLike, snippetMax = 6
 export interface SessionSearchEntry {
   session: SessionInfoLike;
   searchText: string;
+  titleText: string;
+  dirText: string;
+  bodyText: string;
+}
+
+export type SessionMatchSource = "title" | "dir" | "content" | "id";
+
+export interface FilteredSessionEntry {
+  session: SessionInfoLike;
+  matchSource?: SessionMatchSource;
+  matchSnippet?: string;
 }
 
 export const buildSearchText = (session: SessionInfoLike): string =>
-  [session.name?.trim() ?? "", session.id, session.cwd, session.firstMessage ?? ""]
+  [
+    session.name?.trim() ?? "",
+    session.firstMessage ?? "",
+    session.cwd ?? "",
+    session.id,
+    session.allMessagesText ?? "",
+  ]
     .join(" ")
     .toLowerCase();
 
 export function buildSessionSearchEntries(sessions: SessionInfoLike[]): SessionSearchEntry[] {
-  return sessions.map((session) => ({ session, searchText: buildSearchText(session) }));
+  return sessions.map((session) => ({
+    session,
+    searchText: buildSearchText(session),
+    titleText: [session.name?.trim() ?? "", session.firstMessage ?? ""].join(" ").toLowerCase(),
+    dirText: (session.cwd ?? "").toLowerCase(),
+    bodyText: (session.allMessagesText ?? session.firstMessage ?? "").replace(/\s+/g, " ").trim(),
+  }));
 }
 
-export function filterSessionEntries(entries: SessionSearchEntry[], filter: string): SessionSearchEntry[] {
+/**
+ * 从聊天正文中提取首个命中关键词附近的上下文摘录
+ */
+export function extractMatchSnippet(text: string, query: string, maxLength = 44): string | undefined {
+  const clean = text.replace(/\s+/g, " ").trim();
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!clean || tokens.length === 0 || maxLength < 4) return undefined;
+
+  const lower = clean.toLowerCase();
+  let bestIdx = -1;
+  let bestTokenLen = 0;
+  for (const token of tokens) {
+    const idx = lower.indexOf(token);
+    if (idx !== -1 && (bestIdx === -1 || idx < bestIdx)) {
+      bestIdx = idx;
+      bestTokenLen = token.length;
+    }
+  }
+  if (bestIdx === -1) return undefined;
+
+  const minEnd = Math.min(clean.length, bestIdx + bestTokenLen);
+  let start = Math.max(0, bestIdx - Math.max(4, Math.floor((maxLength - 2 - bestTokenLen) * 0.35)));
+  if (minEnd - start > maxLength - 2) {
+    start = Math.max(0, minEnd - (maxLength - 2));
+  }
+  let end = Math.min(clean.length, start + maxLength - (start > 0 ? 1 : 0));
+  if (end < clean.length) {
+    end = Math.max(minEnd, end - 1);
+    if (end - start > maxLength - (start > 0 ? 1 : 0) - 1) {
+      start = Math.min(bestIdx, Math.max(0, end - (maxLength - 2)));
+    }
+  }
+  return `${start > 0 ? "…" : ""}${clean.slice(start, end)}${end < clean.length ? "…" : ""}`;
+}
+
+export function filterSessionEntries(entries: SessionSearchEntry[], filter: string): FilteredSessionEntry[] {
   const normalized = filter.trim().toLowerCase();
-  if (!normalized) return entries;
+  if (!normalized) return entries.map((entry) => ({ session: entry.session }));
 
   const tokens = normalized.split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) return entries;
+  if (tokens.length === 0) return entries.map((entry) => ({ session: entry.session }));
 
-  return entries.filter((entry) => tokens.every((token) => entry.searchText.includes(token)));
+  const results: FilteredSessionEntry[] = [];
+  for (const entry of entries) {
+    if (!tokens.every((token) => entry.searchText.includes(token))) continue;
+
+    let matchSource: SessionMatchSource = "content";
+    let matchSnippet: string | undefined;
+    if (tokens.every((token) => entry.titleText.includes(token))) {
+      matchSource = "title";
+    } else if (tokens.every((token) => entry.dirText.includes(token))) {
+      matchSource = "dir";
+    } else if (tokens.every((token) => entry.session.id.toLowerCase().includes(token))) {
+      matchSource = "id";
+    } else {
+      matchSource = "content";
+      matchSnippet = extractMatchSnippet(entry.bodyText, normalized);
+    }
+
+    results.push({
+      session: entry.session,
+      matchSource,
+      matchSnippet,
+    });
+  }
+  return results;
 }
 
 export function filterSessionInfos(sessions: SessionInfoLike[], filter: string): SessionInfoLike[] {
   return filterSessionEntries(buildSessionSearchEntries(sessions), filter).map((entry) => entry.session);
+}
+
+/**
+ * 计算虚拟滚动卡片列表的可见窗口范围 [startIndex, endIndex)
+ */
+export function computeVisibleCardRange(
+  selectedIndex: number,
+  total: number,
+  visibleCards: number,
+): { startIndex: number; endIndex: number } {
+  if (total <= 0 || visibleCards <= 0) return { startIndex: 0, endIndex: 0 };
+  const clampedCount = Math.min(visibleCards, total);
+  const clampedSelected = Math.max(0, Math.min(selectedIndex, total - 1));
+  const startIndex = Math.max(
+    0,
+    Math.min(clampedSelected - Math.floor(clampedCount / 2), total - clampedCount),
+  );
+  return {
+    startIndex,
+    endIndex: Math.min(total, startIndex + clampedCount),
+  };
 }
 
 export function getSessionPaneLayout(width: number): SessionPaneLayout {
@@ -140,14 +257,14 @@ export function getSessionPaneLayout(width: number): SessionPaneLayout {
 
   const dividerWidth = 3;
   const available = Math.max(0, width - dividerWidth);
-  let listRatio = 0.36;
+  let listRatio = 0.38;
   if (width < 110) {
-    listRatio = 0.42;
+    listRatio = 0.44;
   } else if (width >= 180) {
-    listRatio = 0.32;
+    listRatio = 0.34;
   }
 
-  const listWidth = Math.max(34, Math.min(58, Math.floor(available * listRatio)));
+  const listWidth = Math.max(38, Math.min(64, Math.floor(available * listRatio)));
   return {
     mode: "split",
     listWidth,

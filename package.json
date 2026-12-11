@@ -12,8 +12,9 @@
     "typecheck": "tsc --noEmit",
     "test:commit": "node --test extensions/commit/tests/commit.test.mjs",
     "test:review": "node --test extensions/review/tests/orchestration.test.mjs",
+    "test:sessions": "node --test extensions/sessions/tests/sessions.test.mjs",
     "test:workflow": "node --test extensions/workflow/tests/workflow.test.mjs",
-    "test": "node --test extensions/commit/tests/commit.test.mjs extensions/review/tests/orchestration.test.mjs extensions/workflow/tests/workflow.test.mjs"
+    "test": "node --test extensions/commit/tests/commit.test.mjs extensions/review/tests/orchestration.test.mjs extensions/sessions/tests/sessions.test.mjs extensions/workflow/tests/workflow.test.mjs"
   },
   "pi": {
     "extensions": [
