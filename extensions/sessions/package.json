@@ -1,6 +1,6 @@
 {
   "name": "@unifan/pi-sessions-zh",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Pi 历史会话管理器（双栏可视化 TUI 预览与恢复，中文增强版）",
   "type": "module",
   "main": "./index.ts",
