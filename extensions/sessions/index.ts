@@ -8,6 +8,7 @@ import {
   type SelectItem,
   Spacer,
   Text,
+  decodePrintableKey,
   matchesKey,
   truncateToWidth,
   visibleWidth,
@@ -37,6 +38,17 @@ const isPrintable = (data: string): boolean => {
   if (data.length !== 1) return false;
   const code = data.charCodeAt(0);
   return code >= 32 && code !== 127;
+};
+
+const extractPrintableInput = (data: string): string | undefined => {
+  const decoded = decodePrintableKey(data);
+  if (decoded !== undefined) return decoded;
+  return isPrintable(data) ? data : undefined;
+};
+
+const getCustomSessionDir = (ctx: ExtensionCommandContext): string | undefined => {
+  const manager = ctx.sessionManager as { getCustomSessionDir?: () => string | undefined };
+  return typeof manager.getCustomSessionDir === "function" ? manager.getCustomSessionDir() : undefined;
 };
 
 const sortSessions = (sessions: SessionInfoLike[]): SessionInfoLike[] =>
@@ -386,8 +398,9 @@ const loadSessionPreview = async (session: SessionInfoLike): Promise<SessionPrev
 };
 
 async function listSessions(ctx: ExtensionCommandContext): Promise<SessionInfoLike[] | null> {
+  const sessionDir = ctx.sessionManager.getSessionDir();
   if (!ctx.hasUI) {
-    const sessions = await SessionManager.list(ctx.cwd);
+    const sessions = await SessionManager.list(ctx.cwd, sessionDir);
     return sortSessions(sessions);
   }
 
@@ -421,7 +434,7 @@ async function listSessions(ctx: ExtensionCommandContext): Promise<SessionInfoLi
 
     const load = async () => {
       try {
-        const results = await SessionManager.list(ctx.cwd, undefined, (loaded, total) => {
+        const results = await SessionManager.list(ctx.cwd, sessionDir, (loaded, total) => {
           if (total > 0) {
             loader.setMessage(`正在加载历史会话 (${loaded}/${total})...`);
           }
@@ -506,9 +519,10 @@ async function showSessionPicker(
       try {
         let results: SessionInfoLike[];
         if (allWorkspaces) {
-          results = await SessionManager.listAll();
+          const customSessionDir = getCustomSessionDir(ctx);
+          results = customSessionDir ? await SessionManager.listAll(customSessionDir) : await SessionManager.listAll();
         } else {
-          results = await SessionManager.list(ctx.cwd);
+          results = await SessionManager.list(ctx.cwd, ctx.sessionManager.getSessionDir());
         }
         sorted = sortSessions(results);
         for (const s of sorted) {
@@ -586,7 +600,7 @@ async function showSessionPicker(
       }
     };
 
-    const renderSinglePane = (width: number): string[] => {
+    const renderSinglePane = (width: number): readonly string[] => {
       const container = new Container();
       const filterLine = filter.length
         ? `${theme.fg("muted", "过滤: ")}${theme.fg("text", filter)}`
@@ -702,13 +716,13 @@ async function showSessionPicker(
         rebuild();
       },
       handleInput: (data) => {
-        if (data === "\u0014" || data === "\u001bw") {
+        if (matchesKey(data, Key.ctrl("t")) || matchesKey(data, Key.alt("w")) || data === "\u0014" || data === "\u001bw") {
           showAllWorkspaces = !showAllWorkspaces;
           void loadWorkspaceSessions(showAllWorkspaces);
           return;
         }
 
-        if (data === "\t") {
+        if (matchesKey(data, Key.tab) || data === "\t") {
           focus = focus === "list" ? "preview" : "list";
           tui.requestRender();
           return;
@@ -741,13 +755,13 @@ async function showSessionPicker(
 
         const currentLayout = getSessionPaneLayout(tui.terminal?.columns ?? 80);
         if (currentLayout.mode === "split") {
-          if (data === "t") {
+          if (data === "t" || matchesKey(data, "t")) {
             toolsExpanded = !toolsExpanded;
             previewScrollOffset = 0;
             tui.requestRender();
             return;
           }
-          if (data === "h") {
+          if (data === "h" || matchesKey(data, "h")) {
             thinkingVisible = !thinkingVisible;
             previewScrollOffset = 0;
             tui.requestRender();
@@ -780,8 +794,9 @@ async function showSessionPicker(
         }
 
         if (focus === "list") {
-          if (isPrintable(data)) {
-            filter += data;
+          const printable = extractPrintableInput(data);
+          if (printable !== undefined) {
+            filter += printable;
             rebuild();
             tui.requestRender();
             return;

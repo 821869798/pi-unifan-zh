@@ -249,3 +249,58 @@ test('未暂存改动阻止变基时，报告工作区未提交而不是代码�
   assert.equal(result.hasConflict, undefined);
   assert.match(result.output, /未暂存改动/);
 });
+
+test('通过 pi.appendUsage 上报提交信息生成及纠正重试的模型用量', async () => {
+  const repo = join(root, 'usage-repo');
+  await mkdir(repo);
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  git('config', 'user.name', '测试');
+  git('config', 'user.email', 'test@example.invalid');
+  await writeFile(join(repo, 'demo.ts'), 'export const a = 1;\n');
+  git('add', '.');
+  git('commit', '-qm', 'test: 初始化');
+  await writeFile(join(repo, 'demo.ts'), 'export const a = 2;\n');
+  git('add', '.');
+
+  const commands = new Map();
+  const usages = [];
+  register({
+    registerCommand: (name, command) => commands.set(name, command),
+    sendMessage: () => {},
+    getThinkingLevel: () => 'medium',
+    appendUsage: record => usages.push(record),
+  });
+
+  const usage1 = { input: 100, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 120, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.001 } };
+  const usage2 = { input: 150, output: 15, cacheRead: 0, cacheWrite: 0, totalTokens: 165, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.002 } };
+  let calls = 0;
+  const ctx = {
+    ...context(async () => {
+      calls++;
+      if (calls === 1) return { ...response('非法首行说明'), usage: usage1 };
+      return { ...response('fix(demo): 修复示例常量值'), usage: usage2 };
+    }),
+    cwd: repo,
+    hasUI: true,
+    ui: { notify() {} },
+  };
+
+  await commands.get('commit').handler('', ctx);
+  assert.equal(calls, 2);
+  assert.equal(usages.length, 2);
+  assert.deepEqual(usages[0], {
+    kind: 'commit',
+    provider: model.provider,
+    model: model.id,
+    usage: usage1,
+    note: undefined,
+  });
+  assert.deepEqual(usages[1], {
+    kind: 'commit',
+    provider: model.provider,
+    model: model.id,
+    usage: usage2,
+    note: 'commit 格式纠正重试',
+  });
+});

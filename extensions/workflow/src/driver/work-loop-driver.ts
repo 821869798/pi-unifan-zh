@@ -518,11 +518,15 @@ export class WorkLoopDriver {
 	/**
 	 * 在 agent_settled 时提供兜底保障，确保如果 agent_end 未能成功排队时继续调度
 	 */
-	async onAgentSettled(ctx: ExtensionContext, pi: ExtensionAPI): Promise<void> {
+	async onAgentSettled(
+		ctx: ExtensionContext,
+		pi: ExtensionAPI,
+		event?: { aborted?: boolean },
+	): Promise<void> {
 		if (!this.isActive || !this.planPath) return;
 
-		// 1. 检查中断信号 (Esc / ctx.signal / 会话内最后一条 assistant aborted)
-		if (ctx.signal?.aborted) {
+		// 1. 检查中断信号 (event.aborted / ctx.signal / 会话内最后一条 assistant aborted)
+		if (event?.aborted || ctx.signal?.aborted) {
 			await this.pause("检测到用户中断信号 (Esc/Abort)");
 			ctx.ui?.setStatus?.("workflow", undefined);
 			return;

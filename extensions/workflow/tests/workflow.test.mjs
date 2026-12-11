@@ -686,6 +686,14 @@ test("WorkLoopDriver: Esc/Abort interruption safely disarms autonomous driving",
 	assert.equal(driver.getStatus().isActive, false);
 	assert.equal(sendCalled, false);
 	assert.ok(driver.getStatus().lastMessage.includes("中断"));
+
+	// 5. Test onAgentSettled with event.aborted === true (Pi 1.9+)
+	await driver.start(planFile);
+	assert.equal(driver.getStatus().isActive, true);
+	await driver.onAgentSettled(mockCtx, mockPi, { aborted: true });
+	assert.equal(driver.getStatus().isActive, false);
+	assert.equal(sendCalled, false);
+	assert.ok(driver.getStatus().lastMessage.includes("中断"));
 });
 
 test("E2E Lifecycle: 01 brainstorm -> 02 plan -> 01 rollback -> 03 work -> compact dashboard & widget", async () => {

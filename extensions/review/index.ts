@@ -294,7 +294,16 @@ async function safeExec(
 			timeout: timeoutMs,
 			cwd: opts.cwd,
 		});
-		return await Promise.race([execPromise, timeoutPromise]);
+		const result = await Promise.race([execPromise, timeoutPromise]);
+		// Pi 1.6+ 在命令超时或被信号终止时直接返回 killed: true（code 为 128+信号或 1），统一归一化为 -1。
+		if (result.killed) {
+			return {
+				...result,
+				code: -1,
+				stderr: result.stderr || `命令执行超时或被终止 (${timeoutMs}ms): ${cmd} ${args.join(" ")}`,
+			};
+		}
+		return result;
 	} catch (err) {
 		return {
 			stdout: "",

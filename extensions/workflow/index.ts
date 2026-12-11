@@ -441,9 +441,9 @@ export default function workflowExtension(pi: ExtensionAPI) {
 	});
 
 	// 核心事件循环兜底：每个回合彻底结算后，若仍有未完成单元，提供二次兜底保障
-	pi.on("agent_settled", async (_event, ctx) => {
+	pi.on("agent_settled", async (event, ctx) => {
 		if (workDriverInstance && workDriverInstance.getStatus().isActive) {
-			await workDriverInstance.onAgentSettled(ctx, pi);
+			await workDriverInstance.onAgentSettled(ctx, pi, event);
 			if (!workDriverInstance.getStatus().isActive) {
 				detachEscapeListener();
 			}

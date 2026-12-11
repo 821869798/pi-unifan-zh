@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext, UsageRecord } from "@earendil-works/pi-coding-agent";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import {
 	commitWithMsg,
@@ -42,6 +42,7 @@ export async function generateCommitMessage(
 	changedFiles: string[],
 	userHint?: string,
 	thinkingLevel = ctx.thinkingLevel,
+	onUsage?: (record: UsageRecord) => void,
 ): Promise<string> {
 	const truncatedDiff = diff.length > 30000 ? diff.slice(0, 30000) + "\n\n... (diff已截断)" : diff;
 	const userPrompt = [
@@ -87,6 +88,15 @@ export async function generateCommitMessage(
 			headers: resolved.auth.headers,
 			env: resolved.env,
 		}).result();
+		if (response.usage) {
+			onUsage?.({
+				kind: "commit",
+				provider: model.provider,
+				model: model.id,
+				usage: response.usage,
+				note: attempt > 0 ? "commit 格式纠正重试" : undefined,
+			});
+		}
 		if (response.stopReason !== "stop")
 			throw new Error(`模型 ${modelLabel} 未正常完成生成（${response.stopReason}）：${response.errorMessage || "请检查模型状态后重试。"}`);
 
@@ -187,7 +197,12 @@ export default function (pi: ExtensionAPI) {
 			if (!stagedDiff.trim()) throw new Error("暂存区没有可用于生成提交信息的差异。");
 			const changedFiles = await getStagedFiles(ctx.cwd);
 			commitMessage = await generateCommitMessage(
-				ctx, stagedDiff, changedFiles, parsed.hint, ctx.thinkingLevel ?? pi.getThinkingLevel(),
+				ctx,
+				stagedDiff,
+				changedFiles,
+				parsed.hint,
+				ctx.thinkingLevel ?? pi.getThinkingLevel(),
+				typeof pi.appendUsage === "function" ? (record) => pi.appendUsage(record) : undefined,
 			);
 		} catch (error) {
 			// 生成失败必须停止，禁止用固定文案继续提交或推送。
